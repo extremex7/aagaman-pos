@@ -13,7 +13,7 @@
 | Transport | App ↔ Supabase is HTTPS/TLS. |
 
 ## Known gaps to close before going live
-1. **One shared database login per iPad.** Staff roles are checked inside the app. A determined person with the iPad could bypass them.
+1. **One shared database login per iPad.** Staff PIN hashes are now stored in the `staff` table (readable only by the signed-in staff login, never by website customers). Staff roles are checked inside the app. A determined person with the iPad could bypass them.
    → Move staff to the database; verify PINs in a server function that issues a per-staff token; enforce void/discount rules in RLS.
 2. **4-digit PINs.** Fine for speed at the counter, but weak if someone copied the iPad's storage.
    → Server-side PIN checks with rate limiting; slower hashing (PBKDF2); store hashes in the iOS Keychain (expo-secure-store).

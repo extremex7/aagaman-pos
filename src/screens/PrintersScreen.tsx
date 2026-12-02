@@ -35,7 +35,7 @@ function sampleOrder(): Order {
 }
 
 export function PrintersScreen() {
-  const { stations, setStations, business, setBusiness, printOnlineHere, setPrintOnlineHere, printLog, printDocket, reprint, menu, authorize, showToast } = useStore();
+  const { stations, setStations, business, setBusiness, printOnlineHere, setPrintOnlineHere, billStationId, setBillStationId, printLog, printDocket, reprint, menu, authorize, showToast, live } = useStore();
   const { width } = useWindowDimensions();
   const [tab, setTab] = useState<Tab>('printers');
   const [design, setDesign] = useState(0);
@@ -139,6 +139,36 @@ export function PrintersScreen() {
               <Text style={s.sub}>Turn on for one iPad only, so QR, website, Uber Eats and DoorDash orders print once.</Text>
             </View>
             <Switch value={printOnlineHere} onValueChange={async (v) => { if (await authorize('settings', 'change online-order printing')) setPrintOnlineHere(v); }} trackColor={{ true: C.good }} />
+          </View>
+
+          <View style={[s.card, { flexDirection: 'column', alignItems: 'stretch' }]}>
+            <Text style={s.name}>Bills & receipts from this iPad print on</Text>
+            <Text style={s.sub}>Pick the printer nearest this iPad. Each iPad can choose its own.</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+              {stations.filter((x) => x.enabled).map((x) => {
+                const current = billStationId ?? stations.find((y) => y.enabled && !y.kitchen)?.id;
+                return (
+                  <Chip
+                    key={x.id}
+                    label={`${x.name}${x.driver === 'epson' && x.ip ? ` (${x.ip})` : ''}`}
+                    active={current === x.id}
+                    onPress={async () => { if (await authorize('settings', 'change the bill printer')) setBillStationId(x.id); }}
+                  />
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={s.howto}>
+            <Text style={s.howTitle}>Bar + kitchen set-up (2 printers, 2 iPads)</Text>
+            <Text style={s.howText}>
+              • Food → Epson network printer → the kitchen printer's IP.{'\n'}
+              • Drinks → Epson network printer → the bar printer's IP.{'\n'}
+              • Counter (bills) → the bar printer's IP too, or pick a printer per iPad above.{'\n'}
+              • Either iPad can take any order: food always prints in the kitchen and drinks at the bar.{'\n'}
+              • Dockets go straight over the restaurant network, so they still print when the internet is down (the router and printers just need power). A docket that fails is retried automatically for a few minutes.{'\n'}
+              {live ? '• Printer and business settings are shared: set them once and both iPads use them.' : '• In demo mode these settings stay on this iPad.'}
+            </Text>
           </View>
 
           <View style={s.howto}>

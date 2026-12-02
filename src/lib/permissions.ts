@@ -10,6 +10,7 @@ export const PERMISSIONS: { id: Permission; label: string; hint: string }[] = [
   { id: 'manageStaff', label: 'Manage staff', hint: 'Add staff, change roles and PINs' },
   { id: 'settings', label: 'Change settings', hint: 'POS settings in the ☰ menu' },
   { id: 'viewActivity', label: 'View activity log', hint: 'See every void, comp and discount' },
+  { id: 'viewReports', label: 'View reports', hint: 'Day summary: sales, payments, tips, GST' },
 ];
 
 /** Staff take orders, send to kitchen, take payment and send receipts. Everything below needs a manager. */

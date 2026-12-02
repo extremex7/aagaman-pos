@@ -93,7 +93,8 @@ export type Order = {
   void_reason?: string | null;
   tip?: number | null; // on the check's first order
   surcharge?: number | null; // card surcharge, on the check's first order
-  payments?: Payment[] | null; // how the check was paid (split tender)
+  payments?: Payment[] | null; // how the check was paid (split tender); [] = paid as part of another order's check
+  printed_at?: string | null; // online/delivery order: when its kitchen docket printed (so it prints once)
 
   created_at: string;
 };
@@ -141,7 +142,8 @@ export type Permission =
   | 'editMenu'
   | 'manageStaff'
   | 'settings'
-  | 'viewActivity';
+  | 'viewActivity'
+  | 'viewReports';
 
 export type AuditEntry = {
   id: string;

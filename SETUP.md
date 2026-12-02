@@ -71,7 +71,40 @@ website all work without any accounts. Learn the menu and Table QR codes are in 
 
 Before going live, the demo shows a **preview** of the email or text after you tap Send, so you can show the client exactly what customers get.
 
+## Upgrading an existing database (sync, offline & reports update)
+Run `supabase/schema.sql` again in the SQL Editor (it is safe to re-run). It adds the shared tables
+(`app_settings`, `staff`, `seatings`), lets iPads reserve order numbers for offline orders, and turns on live
+updates for them. The first iPad that connects uploads its staff list, floor layout and printer settings;
+every other iPad then uses those.
+
+## Two iPads, two printers (bar + kitchen)
+- Both iPads sign in with the same staff login and share everything through the database: orders, seated
+  tables, staff & PINs, floor layout, printer and business settings, the options switch and item counts.
+  Nothing is lost when the app restarts.
+- ☰ → Printers & dockets: **Food** → kitchen printer's IP, **Drinks** → bar printer's IP. Set it once on either
+  iPad. Any order taken on either iPad prints food in the kitchen and drinks at the bar.
+- "Bills & receipts from this iPad print on" is chosen per iPad (e.g. both use the bar printer).
+- Turn on "This iPad prints online & delivery orders" on **one** iPad only.
+
+## When the internet drops
+- The top-right badge turns red (**OFFLINE · n**) and a banner tells staff to carry on.
+- Orders, payments, voids, seated tables etc. are saved on the iPad and dockets still print, because the
+  printers are reached over the restaurant's own network (router and printers need power, not internet).
+- Orders keep real order numbers (each iPad holds a stock of 20 to 40 numbers taken in advance).
+- When the connection is back everything is sent automatically, in order (☰ → Sync shows what's waiting,
+  "Sync now" forces it). Anything the database refuses is listed there instead of disappearing.
+- While offline the two iPads can't see each other's new orders; they catch up as soon as the internet returns.
+- A docket that fails to print (printer asleep, Wi-Fi blip) is retried automatically for about 4 minutes.
+
+## Reports & order history (☰ → Reports & order history)
+- **Day summary** (managers): net sales, total collected, payments by method, expected cash in the drawer,
+  tips, GST, discounts, comps, voids, cancelled and still-unpaid orders, sales by type, category, top items,
+  staff and hour. Step back through previous days. **Print day summary** prints it on the bill printer.
+- **Order history** (all staff): every order for a day, searchable by order number, table (`t5`), name,
+  phone or dish. Tap one to reprint or email the receipt; the 🍴 button reprints the kitchen docket.
+
 ## Day-to-day features
+- **Card payments:** key the amount into the card terminal; tap **Approved** in the app only once the terminal shows APPROVED (or Declined / cancel to go back). Each part of a split bill is saved as soon as it's taken.
 - **Move items / Move table:** tap a table → ⇄ Move items (pick dishes and how many, then the new table) or ↦ Move table (everything to a free table). Logged in the activity log.
 - **☰ → Menu items:** add or edit dishes, prices, options, categories and dietary codes (manager), or switch a dish off when it's sold out (any staff). Sold-out dishes grey out on the register and are hidden from online/QR ordering.
 - **Item counts (☰ → Menu items → Count):** set how many of a dish are left tonight. Counts go down with every order (in-store, QR, website, delivery), tiles show "N left", the dish turns sold out by itself at 0, and voids put it back. The website refuses orders for more than what's left.
@@ -85,11 +118,11 @@ Before going live, the demo shows a **preview** of the email or text after you t
 
 ## Staff sign-in & permissions
 - The app opens on **Who's working?** — tap a name, enter a 4-digit PIN. Demo PINs: Rupesh (Manager) 1234, Sita 1111, Liam 2222. Change them in ☰ → Staff & permissions.
-- **Staff** can take orders, send to kitchen, take payment and send receipts.
-- **Void, comp, discount, cancel/reject orders, clearing an unpaid table, editing the floor plan, managing staff, settings and the activity log** need a **Manager**. If staff try one, a manager types their PIN on the spot to approve.
+- **Staff** can take orders, send to kitchen, take payment, send receipts and look up order history.
+- **Void, comp, discount, cancel/reject orders, clearing an unpaid table, editing the floor plan, managing staff, settings, the activity log and the day summary** need a **Manager**. If staff try one, a manager types their PIN on the spot to approve.
 - Every void, comp, discount and cancellation is written to the **activity log** with who did it, who approved it and the reason.
 - PINs are stored as salted SHA-256 hashes; 5 wrong PINs locks that person out for 30 seconds.
-- Current limits: the staff list lives on each iPad, and permissions are checked in the app. For multi-iPad venues the next step is moving staff to the database with per-staff server checks.
+- The staff list is shared between iPads through the database. Permissions are still checked in the app; the next step is per-staff server checks.
 
 ## Security notes (worth mentioning to the client)
 - Customers can only **read the menu** and **place orders** through `place_online_order()`, which

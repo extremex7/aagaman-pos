@@ -268,3 +268,130 @@ for (const r of [rcpt, { ...rcpt, name: 'Aagaman Indian Nepalese Restaurant 🙏
   assert.ok(sms.includes('$60.00'));
 }
 console.log('Receipt email/SMS tests passed');
+
+// ---------- Offline sync (outbox) ----------
+import { classify, flushOps, isNetworkError, makeOp, pendingInsertIds, takeOrderNo, withPending, MAX_TRIES, type Op, type RunResult } from '../src/lib/sync';
+{
+  assert.ok(isNetworkError({ message: 'TypeError: Network request failed' }));
+  assert.ok(isNetworkError({ message: 'x' }, 0));
+  assert.ok(!isNetworkError({ message: 'duplicate key value', code: '23505' }, 409));
+  assert.deepEqual(classify(null), { ok: true });
+  assert.equal((classify({ message: 'JWT expired', code: 'PGRST301' }, 401) as { retry: boolean }).retry, true, 'expired sign-in keeps the change');
+  assert.equal((classify({ message: 'violates check constraint' }, 400) as { retry: boolean }).retry, false);
+
+  const a = makeOp({ kind: 'insert', table: 'orders', row: { id: 'o1', total: 10 } });
+  const b = makeOp({ kind: 'update', table: 'orders', key: 'id', value: 'o1', changes: { payment_status: 'paid' } });
+  const c = makeOp({ kind: 'update', table: 'orders', key: 'id', value: 'o2', changes: { status: 'ready' } });
+  assert.notEqual(a.id, b.id);
+  assert.deepEqual([...pendingInsertIds([a, b, c], 'orders')], ['o1']);
+  assert.deepEqual(withPending({ id: 'o1', payment_status: 'unpaid', total: 10 }, 'orders', 'id', [a, b, c]), { id: 'o1', payment_status: 'paid', total: 10 }, 'unsent change re-applied over a live update');
+  assert.deepEqual(withPending({ id: 'o3', status: 'new' }, 'orders', 'id', [b, c]), { id: 'o3', status: 'new' });
+
+  (async () => {
+    // offline: nothing sent, order kept
+    const sentIds: string[] = [];
+    let offline = await flushOps([a, b, c], async (op) => {
+      if (op.id === b.id) return { ok: false, retry: true, error: 'Network request failed' };
+      sentIds.push(op.id);
+      return { ok: true };
+    });
+    assert.equal(offline.offline, true);
+    assert.equal(offline.sent, 1);
+    assert.deepEqual(offline.remaining.map((o) => o.id), [b.id, c.id], 'stops at the first connection problem, keeps order');
+    assert.deepEqual(sentIds, [a.id]);
+
+    // a thrown fetch error counts as offline too
+    offline = await flushOps([a], async () => { throw new Error('Failed to fetch'); });
+    assert.equal(offline.offline, true);
+    assert.equal(offline.remaining.length, 1);
+
+    // server keeps refusing: tried MAX_TRIES times, then set aside so it doesn't block everything else
+    let ops: Op[] = [a, c];
+    let failed: Op[] = [];
+    const refuse = async (op: Op): Promise<RunResult> => (op.id === a.id ? { ok: false, retry: false, error: 'bad row' } : { ok: true });
+    for (let i = 0; i < MAX_TRIES; i++) {
+      const r = await flushOps(ops, refuse);
+      ops = r.remaining;
+      failed = [...failed, ...r.failed];
+    }
+    assert.equal(failed.length, 1);
+    assert.equal(failed[0].id, a.id);
+    assert.equal(failed[0].error, 'bad row');
+    assert.deepEqual(ops, [], 'the rest went through after the bad one was set aside');
+
+    // order numbers: pool first, then a local fallback
+    let p = takeOrderNo([1050, 1051], 1);
+    assert.deepEqual([p.no, p.pool], [1050, [1051]]);
+    p = takeOrderNo([], 3);
+    assert.deepEqual([p.no, p.fallbackCounter], [90003, 4]);
+    console.log('Offline sync tests passed');
+  })().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}
+
+// ---------- Day summary & order history ----------
+import { daySummary, dayRange, inRange, paymentsOf, searchOrders, summaryDocket } from '../src/lib/reports';
+{
+  const mk = (o: Partial<Order>): Order => ({
+    id: Math.random().toString(36), order_no: 1, source: 'pos', status: 'completed', items: [], total: 0,
+    payment_status: 'paid', created_at: new Date(2026, 11, 2, 19, 5).toISOString(), ...o,
+  });
+  const curry = { item_id: 'butter-chicken', name: 'Butter Chicken', qty: 2, unit_price: 25 };
+  const naan = { item_id: 'garlic-naan', name: 'Garlic Naan', qty: 1, unit_price: 6 };
+  // Table 5: two kitchen orders, one check paid card + cash, $5 tip, 10% discount on the first
+  const t5a = mk({ order_no: 1001, table_no: 5, items: [curry], total: 45, discount: { kind: 'percent', value: 10, amount: 5, reason: 'VIP', by: 'R' }, tip: 5, surcharge: 0.5,
+    payments: [{ method: 'Card', amount: 30, surcharge: 0.5, by: 'Sita', at: '' }, { method: 'Cash', amount: 26, surcharge: 0, by: 'Sita', at: '' }] });
+  const t5b = mk({ order_no: 1002, table_no: 5, items: [naan, { ...naan, comped: { by: 'R', reason: 'x', at: '' } }], total: 6, payments: [], payment_method: 'Card $30.50 + Cash $26.00' });
+  // Older paid takeaway with no payment breakdown
+  const take = mk({ order_no: 1003, items: [{ ...curry, qty: 1 }], total: 25, payment_method: 'Card', created_at: new Date(2026, 11, 2, 20, 30).toISOString() });
+  // QR order still unpaid, with a voided dish
+  const qr = mk({ order_no: 1004, source: 'qr', table_no: 2, status: 'new', payment_status: 'unpaid', items: [naan, { ...curry, qty: 1, voided: { by: 'S', reason: 'x', at: '' } }], total: 6 });
+  const cancelled = mk({ order_no: 1005, status: 'cancelled', payment_status: 'unpaid', items: [naan], total: 6 });
+  const all = [t5a, t5b, take, qr, cancelled];
+
+  assert.equal(paymentsOf(t5b).length, 0, 'part of another check: not counted twice');
+  assert.deepEqual(paymentsOf(take).map((p) => [p.method, p.amount]), [['Card', 25]]);
+  assert.equal(paymentsOf(qr).length, 0);
+
+  const sum = daySummary(all, LOCAL_MENU);
+  assert.equal(sum.orders, 4);
+  assert.equal(sum.gross, 50 + 12 + 25 + 6, 'gross includes comps, excludes voids');
+  assert.equal(sum.comps, 6);
+  assert.equal(sum.discounts, 5);
+  assert.equal(sum.net, 45 + 6 + 25 + 6);
+  assert.equal(sum.net, sum.gross - sum.comps - sum.discounts);
+  assert.equal(sum.gst, gstOf(82));
+  assert.equal(sum.tips, 5);
+  assert.equal(sum.collected, 30.5 + 26 + 25);
+  assert.equal(sum.cash, 26);
+  assert.deepEqual(sum.byPayment.map((t) => [t.label, t.amount]), [['Card', 55.5], ['Cash', 26]]);
+  assert.deepEqual(sum.voids, { count: 1, amount: 25 });
+  assert.deepEqual(sum.cancelled, { count: 1, amount: 6 });
+  assert.deepEqual(sum.open, { count: 1, amount: 6 });
+  assert.deepEqual(sum.bySource.map((t) => t.label).sort(), ['Dine-in', 'QR TABLE', 'Takeaway']);
+  assert.equal(sum.topItems[0].label, 'Butter Chicken');
+  assert.equal(sum.topItems[0].count, 3);
+  assert.deepEqual(sum.byHour.map((h) => h.label), ['19:00', '20:00']);
+  assert.deepEqual(sum.byStaff.map((t) => [t.label, t.amount]), [['Sita', 56.5]]);
+  assert.equal(daySummary([], LOCAL_MENU).average, 0);
+
+  const r = dayRange(new Date(2026, 11, 2, 15));
+  assert.ok(inRange(t5a, r));
+  assert.ok(!inRange(mk({ created_at: new Date(2026, 11, 3, 0, 1).toISOString() }), r));
+
+  assert.deepEqual(searchOrders(all, '#1003').map((o) => o.order_no), [1003]);
+  assert.deepEqual(searchOrders(all, 't5').map((o) => o.order_no).sort(), [1001, 1002]);
+  assert.ok(searchOrders(all, 'naan').length >= 3);
+  assert.equal(searchOrders(all, '').length, 5);
+
+  const doc = summaryDocket(sum, new Date(2026, 11, 2), { name: 'Aagaman', address: '', phone: '', abn: '', footer: '' }, { by: 'Rupesh', now: new Date(2026, 11, 2, 23) });
+  const text = toText(doc, 80).join('\n');
+  assert.ok(text.includes('DAY SUMMARY'));
+  assert.ok(/NET SALES\s+\$82\.00/.test(text));
+  assert.ok(/Cash in drawer \(expected\)\s+\$26\.00/.test(text));
+  assert.ok(toText(doc, 80).every((l) => l.length <= 48), 'fits 80 mm paper');
+  assert.ok(toEposXml(doc, 80).includes('<cut'));
+  console.log('Day summary & history tests passed');
+}
