@@ -13,6 +13,7 @@ import { LearnScreen } from './src/screens/LearnScreen';
 import { LockScreen } from './src/screens/LockScreen';
 import { MenuScreen } from './src/screens/MenuScreen';
 import { PrintersScreen } from './src/screens/PrintersScreen';
+import { ReportsScreen } from './src/screens/ReportsScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { OrdersScreen } from './src/screens/OrdersScreen';
 import { RegisterScreen } from './src/screens/RegisterScreen';
@@ -21,7 +22,7 @@ import { TablesScreen } from './src/screens/TablesScreen';
 import { C, SOURCE_STYLE } from './src/theme';
 
 type Tab = 'floor' | 'register' | 'orders';
-type Extra = 'learn' | 'qr' | 'staff' | 'menu' | 'printers' | null;
+type Extra = 'learn' | 'qr' | 'staff' | 'menu' | 'printers' | 'reports' | null;
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
@@ -40,7 +41,7 @@ function Clock() {
 }
 
 function Shell() {
-  const { live, session, ready, orders, incoming, dismissIncoming, toast, signOut, ticket, cart, askOptions, setAskOptions, currentStaff, lockScreen, authorize, staff, setFloorEdit, loadDemoService, clearDemoData, showToast } = useStore();
+  const { live, signedIn, online, syncPending, syncFailed, syncNow, clearSyncFailed, ready, orders, incoming, dismissIncoming, toast, signOut, ticket, cart, askOptions, setAskOptions, currentStaff, lockScreen, authorize, staff, setFloorEdit, loadDemoService, clearDemoData, showToast } = useStore();
   const [tab, setTab] = useState<Tab>('floor');
   const [extra, setExtra] = useState<Extra>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -61,7 +62,7 @@ function Shell() {
       </View>
     );
   }
-  if (live && !session) return <LoginScreen />;
+  if (live && !signedIn) return <LoginScreen />;
   if (!staff.length) {
     return (
       <View style={[s.center, { backgroundColor: C.bg }]}>
@@ -121,10 +122,23 @@ function Shell() {
           {narrow ? null : <Text style={s.whoText}>{currentStaff.name}</Text>}
           <Ionicons name="lock-closed" size={14} color={C.muted} />
         </Pressable>
-        <View style={[s.mode, { backgroundColor: live ? C.good : C.accent }]}>
-          <Text style={s.modeText}>{live ? 'LIVE' : 'DEMO'}</Text>
-        </View>
+        <Pressable
+          onPress={() => setMenuOpen(true)}
+          style={[s.mode, { backgroundColor: !live ? C.accent : !online ? C.danger : syncPending ? C.warn : C.good }]}
+          accessibilityLabel={!live ? 'Demo mode' : !online ? `Offline, ${syncPending} changes waiting to sync` : syncPending ? `Syncing ${syncPending} changes` : 'Live and synced'}
+        >
+          <Text style={s.modeText}>{!live ? 'DEMO' : !online ? `OFFLINE${syncPending ? ` · ${syncPending}` : ''}` : syncPending ? `SYNCING ${syncPending}` : 'LIVE'}</Text>
+        </Pressable>
       </View>
+
+      {live && !online ? (
+        <View style={[s.banner, { backgroundColor: C.danger, padding: 8 }]}>
+          <Ionicons name="cloud-offline" size={18} color="#fff" />
+          <Text style={[s.bannerText, { fontSize: 14 }]}>
+            No internet — keep going: orders save on this iPad and dockets still print. Everything syncs when the connection is back.
+          </Text>
+        </View>
+      ) : null}
 
       {incoming ? (
         <Pressable
@@ -149,7 +163,7 @@ function Shell() {
             <Text style={s.backText}>Back to {TABS.find((t) => t.id === tab)?.label}</Text>
           </Pressable>
           <Text style={s.subTitle}>
-            {extra === 'learn' ? 'Learn the menu' : extra === 'staff' ? 'Staff & permissions' : extra === 'menu' ? 'Menu items' : extra === 'printers' ? 'Printers & dockets' : 'Table QR codes'}
+            {extra === 'learn' ? 'Learn the menu' : extra === 'staff' ? 'Staff & permissions' : extra === 'menu' ? 'Menu items' : extra === 'printers' ? 'Printers & dockets' : extra === 'reports' ? 'Reports & order history' : 'Table QR codes'}
           </Text>
         </View>
       ) : null}
@@ -163,6 +177,8 @@ function Shell() {
           <MenuScreen />
         ) : extra === 'printers' ? (
           <PrintersScreen />
+        ) : extra === 'reports' ? (
+          <ReportsScreen />
         ) : extra === 'qr' ? (
           <TablesScreen />
         ) : (
@@ -192,6 +208,9 @@ function Shell() {
             <Text style={s.drawerSub}>
               {currentStaff.name} · {ROLE_LABEL[currentStaff.role]} · {ticket.kind === 'table' ? `Table ${ticket.tableNo}` : 'takeaway'}
             </Text>
+
+            <Text style={s.drawerLabel}>Reports</Text>
+            <DrawerItem icon="bar-chart" label="Reports & order history" hint="Day summary, past orders, reprint receipts" onPress={() => { setExtra('reports'); setMenuOpen(false); }} />
 
             <Text style={s.drawerLabel}>Restaurant setup</Text>
             <DrawerItem icon="restaurant" label="Menu items" hint="Add dishes, prices, options, sold out" onPress={() => { setExtra('menu'); setMenuOpen(false); }} />
@@ -264,8 +283,48 @@ function Shell() {
               </>
             ) : null}
 
+            {live ? (
+              <>
+                <Text style={s.drawerLabel}>Sync</Text>
+                <View style={s.setting}>
+                  <Ionicons name={online ? 'cloud-done' : 'cloud-offline'} size={24} color={online ? C.good : C.danger} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.itemLabel}>{online ? (syncPending ? `Sending ${syncPending} change${syncPending === 1 ? '' : 's'}…` : 'All changes saved') : 'Offline'}</Text>
+                    <Text style={s.itemHint}>
+                      {online ? 'Shared with every iPad' : `${syncPending} change${syncPending === 1 ? '' : 's'} saved on this iPad, waiting for internet`}
+                    </Text>
+                  </View>
+                  <Pressable onPress={() => { syncNow(); showToast('Syncing…'); }} hitSlop={8}>
+                    <Text style={{ color: C.brand, fontWeight: '800' }}>Sync now</Text>
+                  </Pressable>
+                </View>
+                {syncFailed.length ? (
+                  <View style={[s.setting, { alignItems: 'flex-start' }]}>
+                    <Ionicons name="warning" size={24} color={C.danger} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.itemLabel}>{syncFailed.length} change{syncFailed.length === 1 ? '' : 's'} the database refused</Text>
+                      {syncFailed.slice(-3).map((f) => (
+                        <Text key={f.id} style={s.itemHint} numberOfLines={2}>
+                          {new Date(f.at).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })} · {'table' in f ? f.table : f.fn}: {f.error}
+                        </Text>
+                      ))}
+                    </View>
+                    <Pressable
+                      hitSlop={8}
+                      onPress={async () => {
+                        setMenuOpen(false);
+                        if (await authorize('settings', 'clear sync problems')) clearSyncFailed();
+                      }}
+                    >
+                      <Text style={{ color: C.brand, fontWeight: '800' }}>Clear</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+              </>
+            ) : null}
+
             <View style={{ flex: 1, minHeight: 24 }} />
-            <Text style={s.drawerSub}>{live ? 'Connected to live database' : 'Demo mode — sample data on this iPad only'}</Text>
+            <Text style={s.drawerSub}>{live ? (online ? 'Connected to live database' : 'Offline — working from this iPad') : 'Demo mode — sample data on this iPad only'}</Text>
             {live ? <DrawerItem icon="log-out" label="Sign out" onPress={() => { setMenuOpen(false); signOut(); }} /> : null}
             </ScrollView>
           </Pressable>

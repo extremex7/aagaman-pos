@@ -66,7 +66,7 @@ export function CheckoutModal({
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const store = useStore();
-  const { currentStaff, authorize, business, placeOrder, applyDiscount, completePayment, sendReceipt, printToCounter, setSheetOpen, showToast, live } = store;
+  const { currentStaff, authorize, business, placeOrder, applyDiscount, completePayment, recordPartPayment, sendReceipt, printToCounter, setSheetOpen, showToast, live } = store;
   const sheetId = useRef(`checkout-${Math.random().toString(36).slice(2)}`).current;
 
   const [stage, setStage] = useState<'pay' | 'cash' | 'card' | 'done'>('pay');
@@ -93,6 +93,9 @@ export function CheckoutModal({
   const [sentTo, setSentTo] = useState<string | null>(null);
   // Freeze the bill once money is taken, so it doesn't change (or empty out) while paying
   const [snap, setSnap] = useState<{ orders: Order[]; lines: CartLine[] } | null>(null);
+  // Once the first part payment is taken, the cart is sent as an order and the discount applied,
+  // so the part payment can be saved against it (and isn't lost if the app closes mid-way)
+  const [committed, setCommitted] = useState<Order[] | null>(null);
   const orders = snap?.orders ?? liveOrders;
   const pendingLines = snap?.lines ?? livePending;
 
@@ -118,6 +121,17 @@ export function CheckoutModal({
     setOptIn(false);
     setReceiptMsg(null);
     setSnap(null);
+    setCommitted(null);
+    // Part of this bill was already paid (e.g. split bill interrupted): carry on from there
+    const first = [...liveOrders].sort((a, b) => a.order_no - b.order_no)[0];
+    if (first && first.payment_status === 'unpaid' && first.payments?.length) {
+      setPayments(first.payments);
+      if (first.tip) setTip({ kind: 'amount', value: first.tip });
+      if (!livePending.length) {
+        setCommitted(liveOrders);
+        setSnap({ orders: liveOrders, lines: [] });
+      }
+    }
     setPreview(null);
     setSentTo(null);
     setSheetOpen(sheetId, true);
@@ -171,7 +185,7 @@ export function CheckoutModal({
 
   // ---------- payments ----------
   async function addPayment(method: PaymentMethod, extra: Partial<Payment> = {}) {
-    if (!currentStaff) return;
+    if (!currentStaff || busy) return;
     const p: Payment = {
       method,
       amount: thisAmount,
@@ -193,23 +207,41 @@ export function CheckoutModal({
     setCustom('');
     setCash('');
     if (remainingDue(totalWithTip, next) <= 0) await finish(next);
-    else setStage('pay');
+    else {
+      setBusy(true);
+      const list = await commit();
+      if (list) await recordPartPayment(list, { payments: next, tip: tipAmt });
+      setBusy(false);
+      setStage('pay');
+    }
+  }
+
+  /** Send the cart as an order and apply the discount (once), so payments can be saved against real orders. */
+  async function commit(paymentMethod: string | null = null): Promise<Order[] | null> {
+    if (committed) return committed;
+    let list = [...orders];
+    if (pendingLines.length) {
+      const o = await placeOrder(pendingLines, { paymentMethod, ticket });
+      if (!o) {
+        showToast('Could not save the order');
+        return null;
+      }
+      list.push(o);
+    }
+    if (discount) list = await applyDiscount(list, { kind: discount.kind, value: discount.value, reason: discount.reason }, discount.auth);
+    setCommitted(list);
+    setSnap({ orders: list, lines: [] });
+    return list;
   }
 
   async function finish(all: Payment[]) {
     setBusy(true);
     const summary = methodSummary(all);
-    let list = [...orders];
-    if (pendingLines.length) {
-      const o = await placeOrder(pendingLines, { paymentMethod: summary, ticket });
-      if (!o) {
-        setBusy(false);
-        showToast('Could not save the order — check the connection');
-        return;
-      }
-      list.push(o);
+    const list = await commit(summary);
+    if (!list) {
+      setBusy(false);
+      return;
     }
-    if (discount) list = await applyDiscount(list, { kind: discount.kind, value: discount.value, reason: discount.reason }, discount.auth);
     const paid = await completePayment(list, { payments: all, tip: tipAmt, summary, closeTable: ticket.kind === 'table' });
     setPaidOrders(paid);
     setBusy(false);
@@ -218,6 +250,7 @@ export function CheckoutModal({
 
   async function payCard() {
     setStage('card');
+    if (live) return; // live: staff confirm once the card terminal shows "Approved"
     setBusy(true);
     await new Promise((r) => setTimeout(r, 1200)); // demo: card terminal approves
     setBusy(false);
@@ -492,9 +525,22 @@ export function CheckoutModal({
     <View style={[s.payWrap, { flex: 1, alignItems: 'center', justifyContent: 'center' }]}>
       <Ionicons name="phone-portrait-outline" size={72} color={C.text} />
       <Text style={[s.due, { fontSize: 40 }]}>{money(round2(thisAmount + cardSurcharge))}</Text>
-      <Text style={s.dueSub}>Tap, insert or swipe on the card terminal</Text>
-      <ActivityIndicator color={C.brand} style={{ marginTop: 20 }} />
-      <Text style={[s.dueSub, { marginTop: 8 }]}>Demo: approves automatically</Text>
+      {live ? (
+        <>
+          <Text style={s.dueSub}>Key this amount into the card terminal and let the customer tap, insert or swipe.</Text>
+          <Text style={[s.dueSub, { marginTop: 4, fontWeight: '800' }]}>Only tap Approved once the terminal says APPROVED.</Text>
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 24, alignSelf: 'stretch' }}>
+            <Btn label="Declined / cancel" kind="secondary" onPress={() => setStage('pay')} style={{ flex: 1 }} disabled={busy} />
+            <Btn label="✓ Approved" kind="good" onPress={() => addPayment('Card')} style={{ flex: 2 }} loading={busy} />
+          </View>
+        </>
+      ) : (
+        <>
+          <Text style={s.dueSub}>Tap, insert or swipe on the card terminal</Text>
+          <ActivityIndicator color={C.brand} style={{ marginTop: 20 }} />
+          <Text style={[s.dueSub, { marginTop: 8 }]}>Demo: approves automatically</Text>
+        </>
+      )}
     </View>
   );
 

@@ -19,7 +19,7 @@ const COLUMNS: { key: string; title: string; match: (o: Order) => boolean }[] = 
 const SIM_SOURCES: Exclude<OrderSource, 'pos'>[] = ['ubereats', 'doordash', 'qr', 'website'];
 
 export function OrdersScreen() {
-  const { orders, updateStatus, payOrders, applyDiscount, simulate, authorize, logAudit, printKitchen } = useStore();
+  const { orders, updateStatus, payOrders, applyDiscount, simulate, authorize, logAudit, printKitchen, live } = useStore();
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const [filter, setFilter] = useState<OrderSource | 'all'>('all');
@@ -68,6 +68,7 @@ export function OrdersScreen() {
 
   return (
     <View style={{ flex: 1, padding: 12 }}>
+      {live ? null : (
       <View style={s.sim}>
         <Text style={s.simTitle}>Demo: send a test order</Text>
         <View style={s.simRow}>
@@ -80,6 +81,7 @@ export function OrdersScreen() {
           </View>
         </View>
       </View>
+      )}
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, marginVertical: 10 }}>
         <Chip label="All" active={filter === 'all'} onPress={() => setFilter('all')} />
@@ -91,7 +93,7 @@ export function OrdersScreen() {
       {visible.length === 0 ? (
         <Text style={s.empty}>
           No open dockets. {done ? `${done} finished today.` : ''}
-          {'\n'}Use the buttons above to send a test Uber Eats, DoorDash, QR or website order.
+          {live ? '' : '\nUse the buttons above to send a test Uber Eats, DoorDash, QR or website order.'}
         </Text>
       ) : wide ? (
         <View style={{ flex: 1, flexDirection: 'row', gap: 12 }}>
